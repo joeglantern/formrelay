@@ -1,0 +1,8 @@
+{
+  "leadedge": {
+    "name": "Leadedge Consults",
+    "to": "leadedge.Consult@aol.com",
+    "subject": "New enquiry from leadedgeconsults.com",
+    "allowedOrigins": ["https://leadedgeconsults.com", "https://www.leadedgeconsults.com"]
+  }
+}
