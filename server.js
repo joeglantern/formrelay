@@ -7,6 +7,7 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const nodemailer = require('nodemailer');
+const { createRelay } = require('./smtp-relay');
 
 const SITES_FILE = path.join(__dirname, 'sites.json');
 const DATA_DIR = path.join(__dirname, 'data');
@@ -170,10 +171,46 @@ app.get('/submissions/:site', (req, res) => {
 });
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, sites: Object.keys(sites), mail: Boolean(transporter) });
+  res.json({
+    ok: true,
+    sites: Object.keys(sites),
+    mail: Boolean(transporter),
+    relay: relay ? relay.stats() : { enabled: false },
+  });
 });
 
-app.listen(PORT, '127.0.0.1', () => {
+/* ---------------- SMTP relay for the other applications on this host ---------------- */
+// Off unless asked for, so an upgrade never opens a listener the operator did not choose.
+let relay = null;
+if (process.env.RELAY_ENABLED === 'true') {
+  if (!transporter) {
+    console.warn('[relay] not started: no upstream SMTP is configured');
+  } else {
+    try {
+      relay = createRelay({
+        transporter,
+        mailFrom: process.env.MAIL_FROM || process.env.SMTP_USER,
+        dataDir: DATA_DIR,
+      });
+      relay.start();
+    } catch (err) {
+      console.error('[relay] refused to start:', err.message);
+      relay = null;
+    }
+  }
+}
+
+const httpServer = app.listen(PORT, '127.0.0.1', () => {
   console.log(`formrelay listening on 127.0.0.1:${PORT}`);
   console.log(`sites: ${Object.keys(sites).join(', ')}`);
 });
+
+// Finish what is in flight rather than dropping connections mid message.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, () => {
+    console.log(`[shutdown] ${signal} received`);
+    relay?.stop();
+    httpServer.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 10_000).unref();
+  });
+}
